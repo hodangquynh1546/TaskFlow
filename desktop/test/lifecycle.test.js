@@ -7,7 +7,7 @@ const { TaskFlowRuntime } = require('../src/lifecycle');
 const { resolvePaths } = require('../src/paths');
 const { tempDir } = require('./helpers');
 
-function setup({ failAt, tar } = {}) {
+function setup({ failAt, tar, platform, grantAccess } = {}) {
   const userData = tempDir();
   const paths = resolvePaths({ isPackaged: false, devResources: '/res', resourcesPath: '/res', userData });
   const calls = [];
@@ -26,6 +26,8 @@ function setup({ failAt, tar } = {}) {
       makePg: () => ({ connectionString: () => 'cs', start: step('pg.start'), stop: step('pg.stop'), child: null }),
       makeApi: () => ({ url: 'http://127.0.0.1:40001', migrate: step('api.migrate'), start: step('api.start'), stop: step('api.stop'), child: null }),
       tar: tar ?? (async (args) => calls.push(`tar ${args[0]}`)),
+      platform,
+      grantAccess: grantAccess ?? (async (folder) => calls.push(`grant ${folder}`)),
     },
   });
   return { runtime, calls, paths };
@@ -135,4 +137,47 @@ test('lifecycle: restoring from a file that does not exist fails before anything
   await assert.rejects(runtime.restore('/no/such/file.tar.gz'), /not found/);
 
   assert.deepEqual(calls, []);
+});
+
+test('lifecycle on Windows: the account gets full control of its data folder before the database starts, once', async () => {
+  const { runtime, calls, paths } = setup({ platform: 'win32' });
+
+  await runtime.start();
+  await runtime.stop();
+  await runtime.start();
+
+  assert.deepEqual(calls.filter((c) => c.startsWith('grant')), [`grant ${paths.userData}`]);
+  assert.ok(calls.indexOf(`grant ${paths.userData}`) < calls.indexOf('pg.start'), 'the database must be able to write from its first start');
+});
+
+test('lifecycle on Windows: a failure to set permissions is not fatal, and is tried again next time', async () => {
+  let attempts = 0;
+  const { runtime, calls } = setup({ platform: 'win32', grantAccess: async () => { attempts++; throw new Error('access denied'); } });
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await runtime.start();
+    await runtime.stop();
+    await runtime.start();
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(attempts, 2);
+  assert.ok(calls.includes('api.start'));
+});
+
+test('lifecycle elsewhere: no permission change', async () => {
+  const { runtime, calls } = setup({ platform: 'darwin' });
+
+  await runtime.start();
+
+  assert.ok(!calls.some((c) => c.startsWith('grant')));
+});
+
+test('lifecycle: quitting at once tolerates a database object without killNow', () => {
+  const { runtime } = setup();
+  runtime.pg = { child: null };
+
+  assert.doesNotThrow(() => runtime.killNow());
 });

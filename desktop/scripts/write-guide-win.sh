@@ -12,6 +12,7 @@ TaskFlow là ứng dụng quản lý công việc cá nhân chạy ngay trên m�
    - Windows 10 hoặc Windows 11, bản 64-bit (máy tính thông thường đều là 64-bit).
    - Còn trống khoảng 1 GB ổ đĩa.
    - Không cần quyền quản trị: ứng dụng cài riêng cho tài khoản của bạn.
+     Tài khoản quản trị (Administrator) hay tài khoản thường đều dùng được.
 
 2. CÀI ĐẶT
    a. Nhấn đúp tệp TaskFlow-Setup-${VERSION}-x64.exe.

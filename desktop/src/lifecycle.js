@@ -30,6 +30,9 @@ class TaskFlowRuntime {
   async start() {
     const { paths } = this;
     fs.mkdirSync(paths.userData, { recursive: true, mode: 0o700 });
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      await this.#grantAccessOnce();
+    }
     const secrets = loadOrCreateSecrets({ file: paths.secretsFile, safeStorage: this.safeStorage });
     const pgPort = await (this.deps.freePort ?? freePort)();
     const apiPort = await (this.deps.stablePort ?? stablePort)(paths.apiPortFile, this.deps.freePort ?? freePort);
@@ -68,10 +71,29 @@ class TaskFlowRuntime {
     return this.api.url;
   }
 
+  /**
+   * Windows: makes sure the person's own account has full control of the data folder, once. pg_ctl runs PostgreSQL
+   * without administrator rights; if the folder was first created by the app running as administrator (UAC turned off,
+   * "Run as administrator"), a folder under ProgramData would belong to the Administrators group and the database could
+   * not write to it. Failing here is not fatal: under %APPDATA% the person already has full control.
+   */
+  async #grantAccessOnce() {
+    const marker = path.join(this.paths.userData, '.access-granted');
+    if (fs.existsSync(marker)) {
+      return;
+    }
+    try {
+      await (this.deps.grantAccess ?? grantCurrentUser)(this.paths.userData);
+      fs.writeFileSync(marker, '');
+    } catch (error) {
+      console.error(`Could not set the permissions of ${this.paths.userData}:`, error.message);
+    }
+  }
+
   /** Last resort for a process that is exiting right now and cannot wait for a graceful stop. */
   killNow() {
     this.api?.child?.kill('SIGKILL');
-    this.pg?.child?.kill('SIGKILL');
+    this.pg?.killNow?.();
   }
 
   /** Safe to call at any point, including after a partial start or twice. */
@@ -138,6 +160,16 @@ class TaskFlowRuntime {
       await this.api.start();
     }
   }
+}
+
+/** `icacls <folder> /grant <this account>:(OI)(CI)F /T`: full control for the account, on everything inside and on what is created later. */
+function grantCurrentUser(folder) {
+  const account = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${process.env.USERNAME}` : process.env.USERNAME;
+  const icacls = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe');
+  return new Promise((resolve, reject) => {
+    childProcess.execFile(icacls, [folder, '/grant', `${account}:(OI)(CI)F`, '/T', '/C', '/Q'], { windowsHide: true }, (error, stdout, stderr) =>
+      error ? reject(new Error(String(stderr || stdout || error.message))) : resolve());
+  });
 }
 
 /** The system tar: /usr/bin/tar on macOS, and on Windows the one Windows 10 and later ship (not a GNU tar from Git, which reads "C:" as a host name). */

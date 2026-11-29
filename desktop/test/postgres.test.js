@@ -160,37 +160,101 @@ test('postgres: the connection string points at loopback and the right port and 
 // ---- Windows --------------------------------------------------------------------------------------------------------
 // These cannot run the real programs, only check what would be asked of them: the rest is a matter of the bundle.
 
-test('postgres on Windows: the programs are the .exe files of the bundle, with their window hidden', async () => {
-  const { server, calls } = setup({ platform: 'win32' });
+/** A Windows server whose pg_ctl behaves: start writes the lock file, stop removes it. Records every call. */
+function setupWindows(extra = {}) {
+  const asked = [];
+  const syncAsked = [];
+  const ctx = setup({
+    platform: 'win32',
+    isAlive: extra.isAlive,
+    kill: extra.kill,
+    execFile: (file, args, options, callback) => {
+      asked.push({ file, args, options });
+      const dataDir = ctx.server.dataDir;
+      if (args[0] === 'start') {
+        if (extra.startFails) {
+          return callback(new Error('exit 1'), '', 'pg_ctl: could not start server\nExamine the log output.');
+        }
+        fs.writeFileSync(path.join(dataDir, 'postmaster.pid'), '4242\n');
+      } else if (args[0] === 'stop') {
+        if (!extra.stopFails) {
+          fs.rmSync(path.join(dataDir, 'postmaster.pid'), { force: true });
+        }
+      } else {
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(path.join(dataDir, 'PG_VERSION'), '16\n');
+      }
+      return callback(null, '', '');
+    },
+  });
+  ctx.server.execFileSync = (file, args, options) => {
+    syncAsked.push({ file, args, options });
+    if (extra.syncThrows) {
+      throw new Error('pg_ctl failed');
+    }
+  };
+  return { ...ctx, asked, syncAsked, of: (verb) => asked.filter((a) => a.args[0] === verb) };
+}
+
+test('postgres on Windows: the server is never run directly, because postgres.exe refuses administrator rights; pg_ctl starts it with them removed', async () => {
+  const { server, calls, of } = setupWindows();
 
   await server.start();
 
-  assert.equal(calls.initdb[0].file, '/bundle/postgres/bin/initdb.exe');
-  assert.equal(calls.spawn[0].file, '/bundle/postgres/bin/postgres.exe');
-  assert.equal(calls.spawn[0].options.windowsHide, true);
+  assert.equal(calls.spawn.length, 0, 'postgres.exe started directly fails for an administrator account');
+  const [start] = of('start');
+  assert.equal(start.file, '/bundle/postgres/bin/pg_ctl.exe');
+  assert.equal(start.options.windowsHide, true);
+});
+
+test('postgres on Windows: pg_ctl start waits for the server, writes its log to our file, and passes every server option', async () => {
+  const { server, of, root } = setupWindows();
+
+  await server.start();
+
+  const { args } = of('start')[0];
+  assert.deepEqual(args.slice(0, 3), ['start', '-D', server.dataDir]);
+  assert.equal(args[args.indexOf('-l') + 1], path.join(root, 'logs', 'postgres.log'));
+  assert.ok(args.includes('-w'), 'it returns only once the server accepts connections');
+  const options = args[args.indexOf('-o') + 1];
+  assert.match(options, /-p 54329/);
+  assert.match(options, /-c listen_addresses=127\.0\.0\.1/);
+  assert.doesNotMatch(options, /unix_socket_directories/, 'the parameter is unknown on Windows and the server would refuse to start');
+  assert.doesNotMatch(options, /-D/, 'the data folder is pg_ctl\'s own argument');
+  assert.ok(!args.join(' ').includes('S3cret-pass'));
+});
+
+test('postgres on Windows: the programs are the .exe files of the bundle, with their window hidden', async () => {
+  const { server, calls, asked } = setupWindows();
+
+  await server.start();
+
+  assert.equal(calls.initdb.length, 0);
+  const initdb = asked.find((a) => a.file.endsWith('initdb.exe'));
+  assert.ok(initdb, 'initdb.exe created the database folder');
+  assert.equal(initdb.options.windowsHide, true);
 });
 
 test('postgres on Windows: Unicode-aware lower-casing comes from ICU, since "C" would fold ASCII only and Windows has no en_US.UTF-8', async () => {
-  const { server, calls } = setup({ platform: 'win32' });
+  const { server, asked } = setupWindows();
 
   await server.start();
 
-  const args = calls.initdb[0].args;
+  const args = asked.find((a) => a.file.endsWith('initdb.exe')).args;
   assert.ok(args.includes('UTF8'));
   assert.ok(args.includes('--locale-provider=icu') && args.includes('--icu-locale=en-US'));
   assert.ok(!args.some((a) => a.includes('en_US.UTF-8')), 'that libc locale does not exist on Windows');
   assert.ok(!args.join(' ').includes('S3cret-pass'));
 });
 
-test('postgres on Windows: no unix socket setting (the parameter is unknown there and the server would refuse to start), still loopback only', async () => {
-  const { server, calls } = setup({ platform: 'win32' });
+test('postgres on Windows: a server that cannot start is reported with what pg_ctl said and where the log is', async () => {
+  const { server, root } = setupWindows({ startFails: true });
 
-  await server.start();
-
-  const args = calls.spawn[0].args;
-  assert.ok(!args.some((a) => a.startsWith('unix_socket_directories')));
-  assert.ok(args.includes('listen_addresses=127.0.0.1'));
-  assert.equal(args[args.indexOf('-p') + 1], '54329');
+  await assert.rejects(server.start(), (error) => {
+    assert.match(error.message, /could not start server/);
+    assert.ok(error.message.includes(path.join(root, 'logs', 'postgres.log')));
+    return true;
+  });
 });
 
 test('postgres on Windows: the environment does not force a unix locale; elsewhere it still does', () => {
@@ -198,71 +262,47 @@ test('postgres on Windows: the environment does not force a unix locale; elsewhe
   assert.equal(setup({ platform: 'darwin' }).server.environment().LC_ALL, 'en_US.UTF-8');
 });
 
-test('postgres on Windows: stopping asks pg_ctl for a fast shutdown first, because a signal would end the server abruptly', async () => {
-  const asked = [];
-  const { server, children } = setup({
-    platform: 'win32',
-    execFile: (file, args, options, callback) => {
-      asked.push({ file, args, options });
-      if (args[0] === 'stop') {
-        children[0].exit(0); // what pg_ctl -w achieves: it returns only after the server has left on its own
-      } else {
-        fs.mkdirSync(server.dataDir, { recursive: true });
-        fs.writeFileSync(path.join(server.dataDir, 'PG_VERSION'), '16\n');
-      }
-      callback(null, '', '');
-    },
-  });
+test('postgres on Windows: stopping is pg_ctl\'s fast shutdown, waited for, with no process ended by force', async () => {
+  const { server, of } = setupWindows({ kill: () => assert.fail('nothing must be ended by force when pg_ctl stopped the server') });
   await server.start();
 
   const clean = await server.stop();
 
-  const stop = asked.find((a) => a.args[0] === 'stop');
+  const [stop] = of('stop');
   assert.equal(stop.file, '/bundle/postgres/bin/pg_ctl.exe');
-  assert.deepEqual(stop.args.slice(0, 4), ['stop', '-D', server.dataDir, '-m']);
+  assert.deepEqual(stop.args.slice(0, 3), ['stop', '-D', server.dataDir]);
   assert.equal(stop.args[stop.args.indexOf('-m') + 1], 'fast');
-  assert.ok(stop.args.includes('-w'), 'it waits for the shutdown to finish');
+  assert.ok(stop.args.includes('-w'));
   assert.equal(stop.options.windowsHide, true);
-  assert.deepEqual(children[0].signals, [], 'no signal was needed');
   assert.equal(clean, true);
 });
 
-test('postgres on Windows: if pg_ctl fails, the server is ended after all rather than left running', async () => {
-  const { server, children } = setup({
-    platform: 'win32',
-    execFile: (file, args, options, callback) => {
-      if (args[0] === 'stop') {
-        return callback(new Error('pg_ctl: could not send stop signal'), '', '');
-      }
-      fs.mkdirSync(server.dataDir, { recursive: true });
-      fs.writeFileSync(path.join(server.dataDir, 'PG_VERSION'), '16\n');
-      return callback(null, '', '');
-    },
-  });
+test('postgres on Windows: a server still there after pg_ctl stop is ended rather than left running', async () => {
+  const killed = [];
+  const { server } = setupWindows({ stopFails: true, isAlive: () => true, kill: (pid, signal) => killed.push([pid, signal]) });
   await server.start();
 
-  await server.stop();
+  const clean = await server.stop();
 
-  assert.ok(children[0].signals.length > 0, 'it fell back to the signals');
+  assert.deepEqual(killed, [[4242, 'SIGKILL']]);
+  assert.equal(clean, false);
 });
 
-test('postgres on Windows: a server left over from a crash is asked to stop through pg_ctl too', async () => {
-  const asked = [];
-  let alive = true;
-  const { server, dataDir } = setup({
-    platform: 'win32',
-    isAlive: () => alive,
-    kill: () => assert.fail('a signal ends a Windows process abruptly: pg_ctl must be used'),
-    execFile: (file, args, options, callback) => {
-      asked.push(args[0]);
-      if (args[0] === 'stop') {
-        alive = false;
-      } else {
-        fs.mkdirSync(dataDir, { recursive: true });
-        fs.writeFileSync(path.join(dataDir, 'PG_VERSION'), '16\n');
-      }
-      callback(null, '', '');
-    },
+test('postgres on Windows: stopping twice, or before starting, asks nothing', async () => {
+  const { server, of } = setupWindows();
+
+  assert.equal(await server.stop(), true);
+  await server.start();
+  await server.stop();
+  await server.stop();
+
+  assert.equal(of('stop').length, 1);
+});
+
+test('postgres on Windows: a lock file left by a crash is handled by pg_ctl, not by testing a process id Windows may have given to another program', async () => {
+  const { server, dataDir, of, asked } = setupWindows({
+    isAlive: () => assert.fail('a reused pid would make an unrelated program look like our server'),
+    kill: () => assert.fail('a signal ends a Windows process abruptly'),
   });
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'PG_VERSION'), '16\n');
@@ -270,5 +310,33 @@ test('postgres on Windows: a server left over from a crash is asked to stop thro
 
   await server.start();
 
-  assert.ok(asked.includes('stop'));
+  const verbs = asked.map((a) => a.args[0]);
+  assert.ok(verbs.indexOf('stop') < verbs.indexOf('start'), 'the old server is stopped first');
+  assert.equal(of('start').length, 1);
+});
+
+test('postgres on Windows: when the app must quit at once, an immediate shutdown is asked for and a failure is not fatal', async () => {
+  const { server, syncAsked } = setupWindows();
+  server.killNow(); // not started yet: nothing to do
+  assert.equal(syncAsked.length, 0);
+  await server.start();
+
+  server.killNow();
+
+  assert.equal(syncAsked.length, 1);
+  assert.equal(syncAsked[0].file, '/bundle/postgres/bin/pg_ctl.exe');
+  assert.equal(syncAsked[0].args[syncAsked[0].args.indexOf('-m') + 1], 'immediate');
+
+  const failing = setupWindows({ syncThrows: true });
+  await failing.server.start();
+  assert.doesNotThrow(() => failing.server.killNow());
+});
+
+test('postgres elsewhere: the server is still our own child, so killNow ends it', async () => {
+  const { server, children } = setup({ platform: 'darwin' });
+  await server.start();
+
+  server.killNow();
+
+  assert.deepEqual(children[0].signals, ['SIGKILL']);
 });

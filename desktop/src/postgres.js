@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
-const { exited, sleep, stopChild, tail } = require('./process');
+const { sleep, stopChild, tail } = require('./process');
 
 const READY = /database system is ready to accept connections/;
 const START_TIMEOUT_MS = 45_000;
@@ -22,6 +22,7 @@ class PostgresServer {
     this.port = port;
     this.spawn = deps.spawn ?? childProcess.spawn;
     this.execFile = deps.execFile ?? childProcess.execFile;
+    this.execFileSync = deps.execFileSync ?? childProcess.execFileSync;
     this.isAlive = deps.isAlive ?? defaultIsAlive;
     this.kill = deps.kill ?? process.kill.bind(process);
     this.platform = deps.platform ?? process.platform;
@@ -102,15 +103,17 @@ class PostgresServer {
     if (!fs.existsSync(pidFile)) {
       return;
     }
+    if (this.windows) {
+      // Windows reuses process ids quickly, so "is that pid alive" says little. pg_ctl only acts on a real PostgreSQL
+      // server for this folder, and pg_ctl start (like postgres) sees through a lock file whose server is gone.
+      await this.pgCtlStop();
+      return;
+    }
     const pid = Number.parseInt(fs.readFileSync(pidFile, 'utf8').split('\n')[0], 10);
     if (!Number.isInteger(pid) || pid <= 1 || !this.isAlive(pid)) {
       return; // postgres cleans up its own stale lock file
     }
-    if (this.windows) {
-      await this.pgCtlStop();
-    } else {
-      this.kill(pid, 'SIGINT');
-    }
+    this.kill(pid, 'SIGINT');
     for (let i = 0; i < 100 && this.isAlive(pid); i++) {
       await sleep(200);
     }
@@ -123,6 +126,10 @@ class PostgresServer {
     await this.initialize();
     await this.stopStaleServer();
     fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
+    if (this.windows) {
+      await this.startWithPgCtl();
+      return;
+    }
     const log = fs.createWriteStream(this.logFile, { flags: 'a' });
     const child = this.spawn(
       this.program('postgres'),
@@ -154,16 +161,78 @@ class PostgresServer {
     });
   }
 
+  /**
+   * Windows: postgres.exe refuses to run with administrator rights ("Execution of PostgreSQL by a user with administrative
+   * permissions is not permitted"), which is the case for an account with UAC turned off, for "Run as administrator", and
+   * for the first launch from an installer that ran elevated. pg_ctl starts it with a restricted token (administrator
+   * rights removed) whatever the account, which is how PostgreSQL itself is meant to be started there. `-w` makes it wait
+   * until the server accepts connections; the server's own output goes to the log file.
+   */
+  async startWithPgCtl() {
+    const options = this.startArgs();
+    // pg_ctl takes the data directory itself; every other server option travels in one -o string (no value has a space).
+    const serverOptions = options.filter((_, i) => options[i] !== '-D' && options[i - 1] !== '-D').join(' ');
+    await new Promise((resolve, reject) => {
+      this.execFile(
+        this.program('pg_ctl'),
+        ['start', '-D', this.dataDir, '-l', this.logFile, '-w', '-t', String(START_TIMEOUT_MS / 1000), '-o', serverOptions],
+        { env: this.environment(), windowsHide: true },
+        (error, stdout, stderr) => (error
+          ? reject(new Error(`PostgreSQL did not start: ${tail(String(stderr || stdout || error.message))}\nSee ${this.logFile}.`))
+          : resolve()),
+      );
+    });
+    this.startedByPgCtl = true;
+  }
+
   /** SIGINT is PostgreSQL's "fast shutdown": it rolls back open work and flushes everything safely. On Windows pg_ctl does the same job. */
   async stop() {
+    if (this.windows) {
+      return this.stopWithPgCtl();
+    }
     const child = this.child;
     this.child = null;
-    if (this.windows && child && child.exitCode === null && !child.signalCode) {
-      await this.pgCtlStop();
-      // pg_ctl returns when the server has finished; give the process a moment to report that it left before any signal.
-      await Promise.race([exited(child), sleep(3_000)]);
-    }
     return stopChild(child, this.stopSteps);
+  }
+
+  /** Windows: there is no child of ours to signal (pg_ctl started the server); pg_ctl stops it, and only if it is still there afterwards is it ended. */
+  async stopWithPgCtl() {
+    if (!this.startedByPgCtl) {
+      return true;
+    }
+    this.startedByPgCtl = false;
+    await this.pgCtlStop();
+    const pid = this.postmasterPid();
+    if (pid && this.isAlive(pid)) {
+      this.kill(pid, 'SIGKILL');
+      return false;
+    }
+    return true;
+  }
+
+  /** The server's pid from its lock file, or null when there is no (readable) lock file. */
+  postmasterPid() {
+    try {
+      const pid = Number.parseInt(fs.readFileSync(path.join(this.dataDir, 'postmaster.pid'), 'utf8').split('\n')[0], 10);
+      return Number.isInteger(pid) && pid > 1 ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** For a process that is exiting right now and cannot wait: an immediate shutdown (Windows), or ending our child. */
+  killNow() {
+    if (this.windows) {
+      if (this.startedByPgCtl) {
+        try {
+          this.execFileSync(this.program('pg_ctl'), ['stop', '-D', this.dataDir, '-m', 'immediate', '-w', '-t', '10'], { windowsHide: true, stdio: 'ignore', timeout: 12_000 });
+        } catch {
+          // Left running: the next start finds it through its lock file and stops it first.
+        }
+      }
+      return;
+    }
+    this.child?.kill('SIGKILL');
   }
 
   /** `pg_ctl stop -m fast`: the fast shutdown, asked for through the server's own pid file. Never throws: the caller falls back to ending the process. */
