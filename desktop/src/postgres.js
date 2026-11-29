@@ -23,6 +23,8 @@ class PostgresServer {
     this.spawn = deps.spawn ?? childProcess.spawn;
     this.execFile = deps.execFile ?? childProcess.execFile;
     this.execFileSync = deps.execFileSync ?? childProcess.execFileSync;
+    // How long initdb and pg_ctl may take on Windows before they are ended and reported (see runLogged()).
+    this.timeouts = { initdb: 180_000, start: START_TIMEOUT_MS + 15_000, stop: 45_000, ...deps.timeouts };
     this.isAlive = deps.isAlive ?? defaultIsAlive;
     this.kill = deps.kill ?? process.kill.bind(process);
     this.platform = deps.platform ?? process.platform;
@@ -83,6 +85,10 @@ class PostgresServer {
     const pwFile = path.join(path.dirname(this.dataDir), `.pw-${process.pid}`);
     fs.writeFileSync(pwFile, this.password, { mode: 0o600 });
     try {
+      if (this.windows) {
+        await this.runLogged('initdb', this.initdbArgs(pwFile), this.timeouts.initdb);
+        return true;
+      }
       await new Promise((resolve, reject) => {
         this.execFile(
           this.program('initdb'),
@@ -172,16 +178,11 @@ class PostgresServer {
     const options = this.startArgs();
     // pg_ctl takes the data directory itself; every other server option travels in one -o string (no value has a space).
     const serverOptions = options.filter((_, i) => options[i] !== '-D' && options[i - 1] !== '-D').join(' ');
-    await new Promise((resolve, reject) => {
-      this.execFile(
-        this.program('pg_ctl'),
-        ['start', '-D', this.dataDir, '-l', this.logFile, '-w', '-t', String(START_TIMEOUT_MS / 1000), '-o', serverOptions],
-        { env: this.environment(), windowsHide: true },
-        (error, stdout, stderr) => (error
-          ? reject(new Error(`PostgreSQL did not start: ${tail(String(stderr || stdout || error.message))}\nSee ${this.logFile}.`))
-          : resolve()),
-      );
-    });
+    await this.runLogged(
+      'pg_ctl',
+      ['start', '-D', this.dataDir, '-l', this.logFile, '-w', '-t', String(START_TIMEOUT_MS / 1000), '-o', serverOptions],
+      this.timeouts.start,
+    );
     this.startedByPgCtl = true;
   }
 
@@ -237,14 +238,61 @@ class PostgresServer {
 
   /** `pg_ctl stop -m fast`: the fast shutdown, asked for through the server's own pid file. Never throws: the caller falls back to ending the process. */
   pgCtlStop() {
-    return new Promise((resolve) => {
-      this.execFile(
-        this.program('pg_ctl'),
-        ['stop', '-D', this.dataDir, '-m', 'fast', '-w', '-t', '30'],
-        { env: this.environment(), windowsHide: true },
-        () => resolve(),
-      );
+    return this.runLogged('pg_ctl', ['stop', '-D', this.dataDir, '-m', 'fast', '-w', '-t', '30'], this.timeouts.stop).catch(() => {});
+  }
+
+  /**
+   * Windows: runs one of the bundle's programs with its output appended to pg_ctl.log, and is done when that program
+   * itself exits. Not execFile: execFile waits until the program's output pipes close, and `pg_ctl start` hands those
+   * pipes down to cmd.exe and postgres.exe, which keep them open for as long as the server runs, so the wait never ended
+   * and the app stayed on "Starting TaskFlow". A file has no such wait. A program that takes too long is ended and
+   * reported with the end of both logs, never waited for forever.
+   */
+  runLogged(name, args, timeoutMs) {
+    fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
+    const fd = fs.openSync(this.toolLogFile, 'a');
+    let child;
+    try {
+      child = this.spawn(this.program(name), args, { env: this.environment(), stdio: ['ignore', fd, fd], windowsHide: true });
+    } finally {
+      fs.closeSync(fd); // the program has its own copy of the handle
+    }
+    return new Promise((resolve, reject) => {
+      const fail = (why) => reject(new Error(`${name} ${why}.\n${this.logTail()}\nSee ${path.dirname(this.logFile)}.`));
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        fail(`did not finish within ${Math.round(timeoutMs / 1000)}s`);
+      }, timeoutMs);
+      child.once('error', (error) => {
+        clearTimeout(timer);
+        fail(`could not run (${error.message})`);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve();
+        } else {
+          fail(`failed (code ${code})`);
+        }
+      });
     });
+  }
+
+  /** Where initdb and pg_ctl write on Windows: apart from the server's own log, which pg_ctl -l writes to. */
+  get toolLogFile() {
+    return path.join(path.dirname(this.logFile), 'pg_ctl.log');
+  }
+
+  /** The last lines of pg_ctl.log and of the server log, for an error message a person (or support) can act on. */
+  logTail() {
+    const read = (file) => {
+      try {
+        return tail(fs.readFileSync(file, 'utf8'), 8);
+      } catch {
+        return '';
+      }
+    };
+    return [read(this.toolLogFile), read(this.logFile)].filter(Boolean).join('\n');
   }
 
   environment() {

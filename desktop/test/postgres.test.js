@@ -27,13 +27,14 @@ function setup(extra = {}) {
         fs.writeFileSync(path.join(dataDir, 'PG_VERSION'), '16\n');
         callback(null, '', '');
       }),
-      spawn: (file, args, options) => {
+      timeouts: extra.timeouts,
+      spawn: extra.spawn ?? ((file, args, options) => {
         const child = new FakeChild(extra.child);
         calls.spawn.push({ file, args, options });
         children.push(child);
         setImmediate(() => child.stderr.emit('data', Buffer.from(extra.output ?? 'LOG:  database system is ready to accept connections\n')));
         return child;
-      },
+      }),
       isAlive: extra.isAlive,
       kill: extra.kill,
     },
@@ -160,7 +161,11 @@ test('postgres: the connection string points at loopback and the right port and 
 // ---- Windows --------------------------------------------------------------------------------------------------------
 // These cannot run the real programs, only check what would be asked of them: the rest is a matter of the bundle.
 
-/** A Windows server whose pg_ctl behaves: start writes the lock file, stop removes it. Records every call. */
+/**
+ * A Windows server whose pg_ctl behaves: start writes the lock file, stop removes it. Records every program run.
+ * Like the real ones, these programs only ever report "exit": the server pg_ctl leaves behind keeps any output pipe
+ * open, so nothing may wait for the pipes to close.
+ */
 function setupWindows(extra = {}) {
   const asked = [];
   const syncAsked = [];
@@ -168,14 +173,24 @@ function setupWindows(extra = {}) {
     platform: 'win32',
     isAlive: extra.isAlive,
     kill: extra.kill,
-    execFile: (file, args, options, callback) => {
+    timeouts: extra.timeouts,
+    execFile: () => assert.fail('execFile waits for output pipes that pg_ctl hands down to the server: it must not be used on Windows'),
+    spawn: (file, args, options) => {
       asked.push({ file, args, options });
+      const child = new FakeChild();
       const dataDir = ctx.server.dataDir;
+      let code = 0;
       if (args[0] === 'start') {
-        if (extra.startFails) {
-          return callback(new Error('exit 1'), '', 'pg_ctl: could not start server\nExamine the log output.');
+        if (extra.startHangs) {
+          return child; // never exits
         }
-        fs.writeFileSync(path.join(dataDir, 'postmaster.pid'), '4242\n');
+        if (extra.startFails) {
+          fs.appendFileSync(path.join(path.dirname(ctx.server.logFile), 'pg_ctl.log'), 'pg_ctl: could not start server\nExamine the log output.\n');
+          fs.appendFileSync(ctx.server.logFile, 'FATAL:  could not create lock file\n');
+          code = 1;
+        } else {
+          fs.writeFileSync(path.join(dataDir, 'postmaster.pid'), '4242\n');
+        }
       } else if (args[0] === 'stop') {
         if (!extra.stopFails) {
           fs.rmSync(path.join(dataDir, 'postmaster.pid'), { force: true });
@@ -184,7 +199,8 @@ function setupWindows(extra = {}) {
         fs.mkdirSync(dataDir, { recursive: true });
         fs.writeFileSync(path.join(dataDir, 'PG_VERSION'), '16\n');
       }
-      return callback(null, '', '');
+      setImmediate(() => child.exit(code));
+      return child;
     },
   });
   ctx.server.execFileSync = (file, args, options) => {
@@ -197,11 +213,11 @@ function setupWindows(extra = {}) {
 }
 
 test('postgres on Windows: the server is never run directly, because postgres.exe refuses administrator rights; pg_ctl starts it with them removed', async () => {
-  const { server, calls, of } = setupWindows();
+  const { server, asked, of } = setupWindows();
 
   await server.start();
 
-  assert.equal(calls.spawn.length, 0, 'postgres.exe started directly fails for an administrator account');
+  assert.ok(!asked.some((a) => a.file.endsWith('postgres.exe')), 'postgres.exe started directly fails for an administrator account');
   const [start] = of('start');
   assert.equal(start.file, '/bundle/postgres/bin/pg_ctl.exe');
   assert.equal(start.options.windowsHide, true);
@@ -225,11 +241,10 @@ test('postgres on Windows: pg_ctl start waits for the server, writes its log to 
 });
 
 test('postgres on Windows: the programs are the .exe files of the bundle, with their window hidden', async () => {
-  const { server, calls, asked } = setupWindows();
+  const { server, asked } = setupWindows();
 
   await server.start();
 
-  assert.equal(calls.initdb.length, 0);
   const initdb = asked.find((a) => a.file.endsWith('initdb.exe'));
   assert.ok(initdb, 'initdb.exe created the database folder');
   assert.equal(initdb.options.windowsHide, true);
@@ -251,8 +266,9 @@ test('postgres on Windows: a server that cannot start is reported with what pg_c
   const { server, root } = setupWindows({ startFails: true });
 
   await assert.rejects(server.start(), (error) => {
-    assert.match(error.message, /could not start server/);
-    assert.ok(error.message.includes(path.join(root, 'logs', 'postgres.log')));
+    assert.match(error.message, /could not start server/, 'what pg_ctl said');
+    assert.match(error.message, /could not create lock file/, 'what the server said');
+    assert.ok(error.message.includes(path.join(root, 'logs')), 'where the logs are');
     return true;
   });
 });
@@ -340,3 +356,30 @@ test('postgres elsewhere: the server is still our own child, so killNow ends it'
 
   assert.deepEqual(children[0].signals, ['SIGKILL']);
 });
+
+test('postgres on Windows: start is done when pg_ctl exits, not when its output pipes close (the server keeps them open: the app hung on "Starting TaskFlow")', async () => {
+  const { server, of } = setupWindows();
+
+  await server.start(); // the fake programs never emit "close"
+
+  for (const run of [...of('start'), ...of('initdb')]) {
+    assert.equal(typeof run.options.stdio[1], 'number', 'output goes to a log file, not to a pipe the server would inherit');
+    assert.equal(typeof run.options.stdio[2], 'number');
+  }
+});
+
+test('postgres on Windows: initdb and pg_ctl write to pg_ctl.log, next to the server log', async () => {
+  const { server, root } = setupWindows();
+
+  await server.start();
+
+  assert.equal(server.toolLogFile, path.join(root, 'logs', 'pg_ctl.log'));
+  assert.ok(fs.existsSync(server.toolLogFile));
+});
+
+test('postgres on Windows: a pg_ctl that never finishes is ended and reported instead of waited for', async () => {
+  const { server } = setupWindows({ startHangs: true, timeouts: { start: 50 } });
+
+  await assert.rejects(server.start(), /did not finish within/);
+});
+

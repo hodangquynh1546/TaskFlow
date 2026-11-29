@@ -128,9 +128,12 @@ function createWindow() {
   showBusy(t('starting'));
 }
 
+/** However the start goes wrong, the person gets an error with the logs after this long, never an endless "Starting TaskFlow". */
+const START_LIMIT_MS = 180_000;
+
 async function startRuntime() {
   try {
-    const url = await runtime.start();
+    const url = await withTimeout(runtime.start(), START_LIMIT_MS, t('startTimedOut'));
     await win?.loadURL(url);
   } catch (error) {
     console.error(error);
@@ -148,6 +151,16 @@ async function startRuntime() {
     }
     app.quit();
   }
+}
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]);
 }
 
 async function withBusyScreen(message, work) {
