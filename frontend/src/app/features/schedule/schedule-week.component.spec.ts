@@ -125,6 +125,38 @@ describe('ScheduleComponent, week view: dragging a block', () => {
     expect(service.update.mock.calls[0][1].startDate).toBe(new Date(2026, 10, 15, 9, 0).toISOString()); // Sunday
   });
 
+  it('after a drop the grid stays where the person was looking: it does not scroll back to where it opened', async () => {
+    const { el, service, settle } = await setup('/schedule?view=week&date=2026-11-12', [task('a', 9, 9, 0, 60)]);
+    service.update.mockImplementation((_id: string, payload: { startDate: string }) => of({ ...task('a', 9, 9, 0, 60), startDate: payload.startDate }));
+    const scroller = el.querySelector<HTMLElement>('.week__scroll')!;
+    scroller.scrollTop = 1234; // the person scrolled to the afternoon
+
+    const block = blocksIn(columns(el)[0])[0];
+    block.dispatchEvent(pointer('pointerdown', 50, 100));
+    window.dispatchEvent(pointer('pointermove', 250, 136));
+    window.dispatchEvent(pointer('pointerup', 250, 136));
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 0)); // let any after-render scroll happen
+
+    expect(service.update).toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(1234);
+  });
+
+  it('while a block is dragged the grid dims behind it', async () => {
+    const { el, settle } = await setup('/schedule?view=week&date=2026-11-12', [task('a', 9, 9, 0, 60)]);
+    const block = blocksIn(columns(el)[0])[0];
+
+    block.dispatchEvent(pointer('pointerdown', 50, 100));
+    window.dispatchEvent(pointer('pointermove', 250, 100));
+    await settle();
+    expect(el.querySelector('.week__grid')!.classList.contains('is-dragging')).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    expect(el.querySelector('.week__grid')!.classList.contains('is-dragging')).toBe(false);
+    window.dispatchEvent(pointer('pointerup', 250, 100));
+  });
+
   it('dropped back in its own column and place, nothing is saved', async () => {
     const { el, service, settle } = await setup('/schedule?view=week&date=2026-11-12', [task('a', 9, 9, 0, 60)]);
     const block = blocksIn(columns(el)[0])[0];
@@ -148,6 +180,29 @@ describe('ScheduleComponent, week view: dragging a block', () => {
     await settle();
 
     expect(columns(el).map((c) => blocksIn(c).length)).toEqual([1, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe('ScheduleComponent, week view: lunar dates', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 20, 12, 0));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('every day header shows its lunar date; the 1st and the 15th stand out', async () => {
+    // The week of Trung thu 2026 (Friday 25 September, 15/8): Monday 21 September is 11/8.
+    const { el } = await setup('/schedule?view=week&date=2026-09-25');
+    const lunar = [...el.querySelectorAll('.week__lunar')];
+
+    expect(lunar.map((l) => l.textContent)).toEqual(['11/8', '12/8', '13/8', '14/8', '15/8', '16/8', '17/8']);
+    expect(lunar.map((l) => l.classList.contains('week__lunar--key'))).toEqual([false, false, false, false, true, false, false]);
+  });
+
+  it('screen readers hear the lunar date with each column', async () => {
+    const { el } = await setup('/schedule?view=week&date=2026-09-25');
+
+    expect(columns(el)[4].getAttribute('aria-label')).toMatch(/âm lịch 15\/8$/);
   });
 });
 

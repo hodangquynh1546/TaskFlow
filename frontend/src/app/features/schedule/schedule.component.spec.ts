@@ -92,10 +92,10 @@ describe('ScheduleComponent, fitting the window', () => {
   });
 
   it('does the same for the week with 7 rows and its header', async () => {
-    // 694 - 16 - 16 - 56 (header) = 606 for 7 rows
+    // 694 - 16 - 16 - 60 (header: the day and its lunar date) = 602 for 7 rows
     const planner = await mountWith('/schedule?date=2026-11-12&view=week', 1470, 950, 200);
 
-    expect(planner.hourHeight()).toBe(87);
+    expect(planner.hourHeight()).toBe(86);
   });
 
   it('keeps the default on a window too short to grow', async () => {
@@ -300,6 +300,32 @@ describe('ScheduleComponent, dragging a block to another time', () => {
   const nine = () => of(paged([block('a', 9, 0, 60, { priority: 'High', description: 'mô tả' })]));
   const tip = (el: HTMLElement) => el.querySelector('.drag-tip');
 
+  it('while dragging, the planner dims behind the block, and comes back when it is dropped', async () => {
+    const { el, service, settle } = await setup(undefined, nine());
+    service.update.mockReturnValue(of(aTask({ id: 'a', startDate: at(9, 30), durationMinutes: 60 })));
+    const timeline = () => el.querySelector('.timeline')!;
+    expect(timeline().classList.contains('is-dragging')).toBe(false);
+
+    await drag(blocks(el)[0], [0, 0], [0, 36], settle, false);
+    expect(timeline().classList.contains('is-dragging')).toBe(true);
+    expect(blocks(el)[0].classList.contains('block--dragging')).toBe(true);
+
+    window.dispatchEvent(pointer('pointerup', 0, 36));
+    await settle();
+    expect(timeline().classList.contains('is-dragging')).toBe(false);
+  });
+
+  it('Esc also takes the dimming away', async () => {
+    const { el, settle } = await setup(undefined, nine());
+    await drag(blocks(el)[0], [0, 0], [0, 36], settle, false);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+
+    expect(el.querySelector('.timeline')!.classList.contains('is-dragging')).toBe(false);
+    window.dispatchEvent(pointer('pointerup', 0, 36));
+  });
+
   it('a block is draggable by default, and says so; the link itself is not dragged by the browser', async () => {
     const { el } = await setup(undefined, nine());
 
@@ -472,6 +498,32 @@ describe('ScheduleComponent, dragging a block to another time', () => {
     await drag(blocks(el)[0], [0, 0], [0, 400], settle);
 
     expect(service.update.mock.calls[0][1].startDate).toBe(new Date(2026, 10, 12, 23, 45).toISOString());
+  });
+});
+
+describe('ScheduleComponent, the lunar date', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 20, 12, 0));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('the day view names the lunar day and year: Trung thu 2026 is the 15th of the 8th month of Bính Ngọ', async () => {
+    const { el } = await setup('/schedule?date=2026-09-25');
+
+    expect(el.querySelector('.lunar-day')!.textContent).toBe('Âm lịch 15/8 năm Bính Ngọ.');
+  });
+
+  it('says so when the month is a leap one', async () => {
+    const { el } = await setup('/schedule?date=2025-07-25');
+
+    expect(el.querySelector('.lunar-day')!.textContent).toBe('Âm lịch 1/6 nhuận năm Ất Tỵ.');
+  });
+
+  it('is kept apart from the summary, which screen readers announce when it changes', async () => {
+    const { el } = await setup('/schedule?date=2026-09-25');
+
+    expect(el.querySelector('.summary')!.textContent).not.toContain('Âm lịch');
   });
 });
 

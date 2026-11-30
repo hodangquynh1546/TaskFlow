@@ -25,6 +25,7 @@ import { DEFAULT_BLOCK_MINUTES, DayLayout, HOUR_HEIGHT, movedStart, PX_PER_MINUT
 import { BlockActionsComponent } from '../../shared/ui/block-actions.component';
 import { readViewPreference, saveViewPreference } from './view-preference';
 import { WeekGridComponent } from './week-grid.component';
+import { lunarYearName, toLunar } from '../../shared/util/lunar';
 
 export { PX_PER_MINUTE };
 
@@ -36,7 +37,7 @@ const TIMELINE_MARGIN_TOP = 16;
 const HOUR_LABEL_ROOM = 14;
 /** The summary line's bottom margin, the week header (3.5rem) and the room the page leaves under the planner. */
 const SUMMARY_GAP = 16;
-const WEEK_HEADER = 56;
+const WEEK_HEADER = 60;
 const PAGE_BOTTOM = 56;
 
 interface DayData {
@@ -66,6 +67,9 @@ export class ScheduleComponent {
 
   /** "week" shows Monday to Sunday around the day; anything else is the single-day planner. */
   readonly view = input<string>();
+
+  /** A block is being dragged: the planner dims behind it. */
+  protected readonly dragging = signal(false);
 
   /** The label that follows the pointer while a block is dragged: where it would land. */
   protected readonly dragTip = signal<{ x: number; y: number; label: string } | null>(null);
@@ -105,6 +109,12 @@ export class ScheduleComponent {
   /** What the user chose last time: used when the address does not say. */
   private readonly preferredView = signal(readViewPreference());
   /** The address wins ("week" or "day"); with no view in it, the remembered one; anything else is the day planner. */
+  /** "Âm lịch 15/8 năm Bính Ngọ." for the day shown in the day view. */
+  protected readonly lunarLabel = computed(() => {
+    const lunar = toLunar(this.selected());
+    const date = `${lunar.day}/${lunar.month}${lunar.leap ? ` ${this.i18n.t('schedule.lunarLeap')}` : ''}`;
+    return this.i18n.t('schedule.lunarDay', { date, year: lunarYearName(lunar.year) });
+  });
   protected readonly isWeek = computed(() => {
     const requested = this.view();
     return requested === undefined ? this.preferredView() === 'week' : requested === 'week';
@@ -370,6 +380,7 @@ export class ScheduleComponent {
    */
   protected drag(task: Task, dayShift: number, event: BlockDragEvent): void {
     if (event.phase === 'start') {
+      this.dragging.set(true);
       return;
     }
     if (event.phase === 'move') {
@@ -377,6 +388,7 @@ export class ScheduleComponent {
       return;
     }
     this.dragTip.set(null);
+    this.dragging.set(false);
     if (event.phase === 'drop' && task.startDate) {
       this.moveTask(task, movedStart(new Date(task.startDate), event.dy, this.pxPerMinute(), dayShift));
     }

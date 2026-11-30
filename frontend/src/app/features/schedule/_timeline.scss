@@ -67,5 +67,19 @@ tf-block-actions:focus-within { @include shown; }
 // Dragging a block to another time (and, in the week, another day). It follows the pointer through an inline transform,
 // so the hover and entrance animations, which would override or lag behind it, are switched off meanwhile.
 .block--draggable { cursor: grab; }
-.block--dragging { cursor: grabbing; animation: none; transition: none; z-index: 9; opacity: 0.92; box-shadow: 6px 8px 0 var(--tf-shadow-color); user-select: none; }
+// Written as .block.block--dragging so it outranks .block:hover (z-index 4): the pointer is over the block the whole
+// time it is dragged, and the hover rule would otherwise sink it under the scrim.
+.block.block--dragging {
+  cursor: grabbing; animation: none; transition: none; z-index: 9; user-select: none;
+  // Lit: it stays at full strength above the scrim, ringed so the eye keeps it while everything else steps back.
+  outline: 3px solid var(--tf-tangerine); outline-offset: 2px; box-shadow: 6px 10px 0 var(--tf-shadow-color);
+}
+
+// While a block is dragged the planner behind it dims, so where it goes is the only thing that stands out.
+.is-dragging::after {
+  content: ''; position: absolute; inset: 0; z-index: 7; pointer-events: none;
+  background: var(--tf-scrim); animation: scrim-in 160ms ease both;
+}
+@keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .is-dragging::after { animation: none; } }
 .block--dragging + tf-block-actions { display: none; }

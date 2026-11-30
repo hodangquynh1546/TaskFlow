@@ -7,6 +7,7 @@ import { BlockDragDirective, BlockDragEvent } from './block-drag.directive';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { Task, TaskStatus } from '../../shared/models/task.models';
 import { parseDay } from '../tasks/task-query';
+import { LunarDate, shortLunar, toLunar } from '../../shared/util/lunar';
 import { blockLabel, clock } from './block-label';
 import { DayLayout, DEFAULT_END_HOUR, DEFAULT_START_HOUR, HOUR_HEIGHT, SHORT_BLOCK_HEIGHT, ScheduledBlock } from './schedule-layout';
 
@@ -19,6 +20,9 @@ export interface WeekColumn {
   day: string;
   weekday: string;
   dayOfMonth: number;
+  /** The lunar date, short ("15/8"), and whether it is the 1st or the 15th, the days people watch for. */
+  lunar: string;
+  lunarKey: boolean;
   /** "Thursday, November 12": what a screen reader says for the whole column. */
   longLabel: string;
   isToday: boolean;
@@ -66,6 +70,8 @@ export class WeekGridComponent {
   readonly pickedIds = input<ReadonlySet<string>>(new Set());
   readonly statusChosen = output<{ task: Task; status: TaskStatus; event: Event }>();
   readonly removeRequested = output<Task>();
+  /** A block is being dragged: the rest of the grid steps back behind a scrim. */
+  readonly dragging = input(false);
   /** False while picking several tasks or deleting: blocks cannot be dragged then. */
   readonly dragAllowed = input(true);
   /** A block is being dragged: with how many columns it has moved sideways, so the planner can work out the new day. */
@@ -77,6 +83,7 @@ export class WeekGridComponent {
   protected readonly gridHeight = computed(() => (DEFAULT_END_HOUR - DEFAULT_START_HOUR) * this.hourHeight());
   protected readonly clock = clock;
 
+  private scrolledFor = '';
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
 
   protected readonly columns = computed<WeekColumn[]>(() => {
@@ -85,11 +92,14 @@ export class WeekGridComponent {
     const long = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' });
     return this.days().map((day, i) => {
       const date = parseDay(day);
+      const lunar: LunarDate = toLunar(date);
       return {
         day,
         weekday: short.format(date),
         dayOfMonth: date.getDate(),
-        longLabel: long.format(date),
+        lunar: shortLunar(lunar),
+        lunarKey: lunar.day === 1 || lunar.day === 15,
+        longLabel: `${long.format(date)}, ${this.i18n.t('schedule.lunarAria', { date: shortLunar(lunar) })}`,
         isToday: day === this.today(),
         layout: this.layouts()[i],
       };
@@ -104,6 +114,13 @@ export class WeekGridComponent {
     // before the first task. Only a new set of columns re-runs it, so the clock tick never yanks the scroll away.
     effect(() => {
       const columns = this.columns();
+      // Once per week shown. Moving or finishing a task changes the columns too, and scrolling then would throw the view
+      // back to where it opened, away from where the person just dropped the block.
+      const week = columns.map((c) => c.day).join();
+      if (week === this.scrolledFor) {
+        return;
+      }
+      this.scrolledFor = week;
       const { pointedAt, target } = untracked(() => ({ pointedAt: this.highlight(), target: this.openingScroll(columns) }));
       afterNextRender(() => {
         const element = this.scroller()?.nativeElement;

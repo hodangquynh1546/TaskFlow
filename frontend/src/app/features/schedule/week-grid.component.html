@@ -1,11 +1,12 @@
 <div class="week tf-panel">
   <div class="week__scroll" #scroller>
-    <div class="week__grid">
+    <div class="week__grid" [class.is-dragging]="dragging()">
       <div class="week__corner"></div>
       @for (col of columns(); track col.day) {
         <div class="week__head" [class.week__head--today]="col.isToday" [attr.aria-current]="col.isToday ? 'date' : null">
           <span class="week__dow" aria-hidden="true">{{ col.weekday }}</span>
           <span class="week__date" aria-hidden="true">{{ col.dayOfMonth }}</span>
+          <span class="week__lunar" [class.week__lunar--key]="col.lunarKey" aria-hidden="true">{{ col.lunar }}</span>
           <span class="tf-visually-hidden">{{ col.longLabel }}</span>
         </div>
       }

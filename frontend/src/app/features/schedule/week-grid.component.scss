@@ -1,6 +1,6 @@
 @use './timeline';
 
-:host { display: block; --week-head: 3.5rem; --sticky-top: calc(var(--week-head) + 6px); } // below the sticky day header
+:host { display: block; --week-head: 3.75rem; --sticky-top: calc(var(--week-head) + 6px); } // below the sticky day header
 
 // Exactly 7 hours show before scrolling: the header row, the margin above the first line, then seven rows.
 .week { overflow: hidden; box-shadow: var(--tf-shadow-panel); }
@@ -9,6 +9,7 @@
 // One grid: a time axis, then seven day columns. Headers stick to the top and the axis to the left, so both stay
 // readable while the week scrolls in either direction on a small screen.
 .week__grid {
+  position: relative; // holds the scrim shown while a block is dragged
   display: grid;
   grid-template-columns: 3.5rem repeat(7, minmax(6.75rem, 1fr));
   grid-template-rows: auto auto;
@@ -19,11 +20,14 @@
 .week__head { position: sticky; top: 0; z-index: 6; background: var(--tf-paper); border-bottom: 2px solid var(--tf-edge); }
 .week__corner { left: 0; z-index: 7; }
 
-.week__head { display: flex; align-items: center; justify-content: center; gap: var(--tf-space-2); height: var(--week-head); padding: 0 var(--tf-space-2); border-left: 2px dashed var(--tf-line); color: var(--tf-ink-soft); font-weight: 600; }
+.week__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; align-content: center; gap: 0 var(--tf-space-2); height: var(--week-head); padding: 0 var(--tf-space-2); border-left: 2px dashed var(--tf-line); color: var(--tf-ink-soft); font-weight: 600; }
 .week__date { font-family: var(--tf-font-display); font-size: var(--tf-text-h3); font-weight: 800; color: var(--tf-ink); }
 // Today is marked by a filled, outlined date as well as colour, so it reads without telling hues apart.
 .week__head--today .week__date { padding: 0 var(--tf-space-3); border: 2px solid var(--tf-edge); border-radius: var(--tf-radius-control); background: var(--tf-tangerine); color: var(--tf-on-color); }
 .week__head--today { color: var(--tf-ink); }
+// The lunar date on a line of its own under the day; the 1st and the 15th (mùng 1, rằm) stand out a little.
+.week__lunar { flex-basis: 100%; text-align: center; font-size: var(--tf-text-caption); font-weight: 500; color: var(--tf-ink-soft); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.week__lunar--key { color: var(--tf-ink); font-weight: 800; }
 
 .week__axis { position: sticky; left: 0; z-index: 5; margin: 16px 0; background: var(--tf-paper); }
 .axis__label { position: absolute; right: var(--tf-space-2); transform: translateY(-50%); color: var(--tf-ink-soft); font-size: var(--tf-text-caption); font-weight: 600; font-variant-numeric: tabular-nums; }

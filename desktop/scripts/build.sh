@@ -3,6 +3,7 @@
 # Usage: scripts/build.sh            build only (result: desktop/dist/mac-arm64/TaskFlow.app)
 #        scripts/build.sh --install  also replace ~/Applications/TaskFlow.app
 #        scripts/build.sh --release  also pack release/TaskFlow-<version>-AppleSilicon.dmg to give to other people
+#        (both flags can be given together)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -43,7 +44,7 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP" && echo "signature ok"
 du -sh "$APP" | awk '{print "TaskFlow.app: " $1}'
 
-if [ "${1:-}" = "--install" ]; then
+if [[ " $* " == *" --install "* ]]; then
   step "Installing to ~/Applications"
   # The Docker-based launcher uses the same app name; the real app replaces it.
   [ -x "$REPO/scripts/taskflow" ] && "$REPO/scripts/taskflow" uninstall || true
@@ -53,7 +54,7 @@ if [ "${1:-}" = "--install" ]; then
   echo "Installed: $HOME/Applications/TaskFlow.app"
 fi
 
-if [ "${1:-}" = "--release" ]; then
+if [[ " $* " == *" --release "* ]]; then
   step "Release disk image"
   "$HERE/scripts/make-release.sh" "$APP"
 fi
