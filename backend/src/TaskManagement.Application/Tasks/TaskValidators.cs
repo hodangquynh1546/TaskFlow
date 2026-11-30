@@ -23,6 +23,16 @@ internal static class TaskRules
         validator.RuleFor(x => x.Recurrence).Must((x, r) => EndsOnOrAfterStart(r!, x.StartDate!.Value))
             .When(x => x.Recurrence is { Until: not null, UtcOffsetMinutes: >= -Recurrence.MaxOffsetMinutes and <= Recurrence.MaxOffsetMinutes } && x.StartDate.HasValue)
             .WithMessage("Ngày kết thúc lặp không được trước ngày bắt đầu.");
+        // Every occurrence up to the end day is stored, so the span is bounded to keep one save from writing millions of rows.
+        validator.RuleFor(x => x.Recurrence).Must((x, r) => EndsWithinSpan(r!, x.StartDate!.Value))
+            .When(x => x.Recurrence is { Until: not null, UtcOffsetMinutes: >= -Recurrence.MaxOffsetMinutes and <= Recurrence.MaxOffsetMinutes } && x.StartDate.HasValue)
+            .WithMessage($"Ngày kết thúc lặp không được quá {Recurrence.MaxSpanYears} năm sau ngày bắt đầu.");
+    }
+
+    private static bool EndsWithinSpan(RecurrenceDto repeat, DateTimeOffset start)
+    {
+        var offset = TimeSpan.FromMinutes(repeat.UtcOffsetMinutes);
+        return repeat.Until!.Value.ToOffset(offset).Date <= start.ToOffset(offset).Date.AddYears(Recurrence.MaxSpanYears);
     }
 
     private static bool EndsOnOrAfterStart(RecurrenceDto repeat, DateTimeOffset start)

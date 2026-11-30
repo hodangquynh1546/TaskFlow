@@ -190,6 +190,30 @@ public sealed class RecurringTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task A_series_with_an_end_day_is_not_capped_at_the_usual_size()
+    {
+        var user = await _api.RegisterAsync();
+        var start = Now.AddHours(1);
+
+        var created = await user.CreateTaskAsync(new { title = "Cả quý", startDate = start, recurrence = Daily(until: start.AddDays(29)) });
+
+        Assert.Equal(29, created.GetProperty("alsoCreated").GetInt32());
+        Assert.Equal(30, (await All(user)).Count);
+    }
+
+    [Fact]
+    public async Task An_end_day_more_than_ten_years_away_is_rejected()
+    {
+        var user = await _api.RegisterAsync();
+        var start = Now.AddHours(1);
+
+        var response = await user.Client.PostAsJsonAsync("/api/tasks", new { title = "Mãi mãi", startDate = start, recurrence = Daily(until: start.AddYears(11)) });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(await All(user));
+    }
+
+    [Fact]
     public async Task A_start_in_the_past_does_not_bring_back_past_occurrences()
     {
         var user = await _api.RegisterAsync();

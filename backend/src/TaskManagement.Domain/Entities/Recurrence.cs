@@ -12,6 +12,7 @@ namespace TaskManagement.Domain.Entities;
 public sealed record Recurrence(RecurrenceFrequency Frequency, int Interval, int Weekdays, DateTimeOffset? Until, int UtcOffsetMinutes)
 {
     public const int MaxInterval = 99;
+    public const int MaxSpanYears = 10;
     public const int AllWeekdays = 127;
     public const int MaxOffsetMinutes = 14 * 60;
 

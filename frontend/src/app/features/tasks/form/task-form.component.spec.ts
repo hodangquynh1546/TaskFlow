@@ -523,7 +523,7 @@ describe('TaskFormComponent', () => {
 
       set({ repeat: 'Daily' });
 
-      expect(el.textContent).toContain('các lần lặp tiếp theo được tạo sẵn (tối đa 12 việc)');
+      expect(el.textContent).toContain('các lần lặp tiếp theo được tạo sẵn: đến hết ngày kết thúc');
     });
 
     it('weekday chips toggle their bit of the mask and say whether they are on', () => {

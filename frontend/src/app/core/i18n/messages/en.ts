@@ -239,7 +239,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   'toast.nextCreated': 'Done. The next one is {when}',
   'toast.moved': 'Moved to {when}',
   'toast.seriesCreated': 'Created {count, plural, one {# repeating task} other {# repeating tasks}}',
-  'repeat.createsAhead': 'On save, the next repeats are created right away (up to 12 tasks). Finish the last one and the series carries on.',
+  'repeat.createsAhead': 'On save, the next repeats are created right away: all the way to the end day if you set one, otherwise 12 tasks, and finishing the last one carries the series on.',
   'reminder.title': 'Reminders',
   'reminder.rules': 'Tasks still to do that have a start time are announced: high priority 15 minutes ahead, medium 5 minutes ahead, low priority not at all.',
   'reminder.on': 'Notifications are on.',

@@ -247,7 +247,7 @@ export const vi = {
   'toast.nextCreated': 'Đã hoàn thành. Việc kế tiếp: {when}',
   'toast.moved': 'Đã chuyển sang {when}',
   'toast.seriesCreated': 'Đã tạo {count} việc lặp lại',
-  'repeat.createsAhead': 'Khi lưu, các lần lặp tiếp theo được tạo sẵn (tối đa 12 việc). Hoàn thành việc cuối cùng thì chuỗi tiếp tục.',
+  'repeat.createsAhead': 'Khi lưu, các lần lặp tiếp theo được tạo sẵn: đến hết ngày kết thúc nếu bạn chọn, nếu không thì 12 việc rồi hoàn thành việc cuối để chuỗi tiếp tục.',
   'reminder.title': 'Nhắc việc',
   'reminder.rules': 'Việc chưa làm có giờ bắt đầu sẽ được nhắc: mức ưu tiên cao trước 15 phút, trung bình trước 5 phút, thấp thì không nhắc.',
   'reminder.on': 'Thông báo đang bật.',

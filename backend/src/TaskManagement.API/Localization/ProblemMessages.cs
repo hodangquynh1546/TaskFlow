@@ -92,6 +92,7 @@ public static class ProblemMessages
         (MessagePattern(@"Tệp nhập tối đa (\d+) ký tự\."), new("The import file can be at most $1 characters.", "インポートするファイルは$1文字以内にしてください。", "导入文件最多 $1 个字符。")),
         (MessagePattern(@"Chỉ nhập tối đa (\d+) công việc một lần\."), new("At most $1 tasks can be imported at once.", "一度にインポートできるタスクは$1件までです。", "一次最多导入 $1 个任务。")),
         (MessagePattern(@"Khoảng lặp phải từ 1 đến (\d+)\."), new("The repeat interval must be 1 to $1.", "繰り返しの間隔は1〜$1にしてください。", "重复间隔必须为 1 到 $1。")),
+        (MessagePattern(@"Ngày kết thúc lặp không được quá (\d+) năm sau ngày bắt đầu\."), new("The repeat end date cannot be more than $1 years after the start date.", "繰り返しの終了日は開始日から$1年以内にしてください。", "重复结束日期不能晚于开始日期$1年。")),
         (MessagePattern(@"Số mục mỗi trang phải từ 1 đến (\d+)\."), new("Page size must be 1 to $1.", "1ページの件数は1〜$1にしてください。", "每页条数必须为 1 到 $1。")),
         (MessagePattern(@"Số mục phải từ 1 đến (\d+)\."), new("The number of items must be 1 to $1.", "件数は1〜$1にしてください。", "条数必须为 1 到 $1。")),
         (MessagePattern(@"Số ngày phải từ 1 đến (\d+)\."), new("The number of days must be 1 to $1.", "日数は1〜$1にしてください。", "天数必须为 1 到 $1。")),

@@ -24,7 +24,7 @@ Mỗi việc trong danh sách có ba nút tròn như trên lịch: **vàng** chu
 Mở một việc từ đâu thì nút quay lại, nút Hủy, lưu, và xóa đều đưa bạn về đúng nơi đó (từ Lịch tuần thì về Lịch tuần, đúng tuần của việc): Tổng quan, Lịch (đúng ngày hoặc tuần đang xem), Hồ sơ, hoặc danh sách với bộ lọc cũ. Nhãn của nút quay lại cũng đổi theo ("Lịch", "Tổng quan"...). Mở việc bằng liên kết trực tiếp thì quay lại danh sách công việc.
 
 ## Việc lặp lại
-Khi tạo hoặc sửa việc, chọn **Lặp lại** (hằng ngày, tuần, tháng, năm) và bấm lưu: các lần lặp kế tiếp được tạo ngay, tối đa 12 việc (hoặc đến ngày kết thúc lặp nếu có), nên bạn thấy chúng trong danh sách và lịch. Hoàn thành việc cuối cùng của chuỗi thì các lần tiếp theo được tạo tiếp. Sửa một việc trong chuỗi chỉ đổi việc đó.
+Khi tạo hoặc sửa việc, chọn **Lặp lại** (hằng ngày, tuần, tháng, năm) và bấm lưu: các lần lặp kế tiếp được tạo ngay, đến hết ngày kết thúc lặp nếu bạn chọn (không giới hạn số việc, nhưng ngày kết thúc cách ngày bắt đầu tối đa 10 năm), còn nếu không chọn thì tạo 12 việc, nên bạn thấy chúng trong danh sách và lịch. Hoàn thành việc cuối cùng của chuỗi thì các lần tiếp theo được tạo tiếp. Sửa một việc trong chuỗi chỉ đổi việc đó.
 
 ## Lịch (ngày và tuần)
 Chọn **Lịch** để xem các việc theo trục giờ. Nút **Ngày** / **Tuần** ở đầu trang đổi cách xem, và app nhớ lựa chọn: sang trang khác rồi bấm lại **Lịch** ở menu (hoặc mở lại app) thì vẫn là chế độ bạn dùng gần nhất. Lịch ngày thấy sẵn 8 khung giờ, lịch tuần 7 khung; kéo để xem phần còn lại.

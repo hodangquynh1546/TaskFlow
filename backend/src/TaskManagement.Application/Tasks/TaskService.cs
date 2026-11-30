@@ -160,12 +160,15 @@ internal sealed class TaskService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>How many tasks a repeating one makes when it is saved: itself plus the next ones.</summary>
+    /// <summary>
+    /// How many tasks a repeating one without an end day makes when it is saved: itself plus the next ones. With an end day
+    /// there is no count: every occurrence up to that day is made.
+    /// </summary>
     private const int SeriesSize = 12;
 
     /// <summary>
-    /// Saving a repeating task creates its next occurrences right away (up to <see cref="SeriesSize"/> in all, or until the
-    /// series ends), so they show up in the list and the calendar without waiting for the previous one to be finished. Every
+    /// Saving a repeating task creates its next occurrences right away (all of them up to the end day, or <see cref="SeriesSize"/> in
+    /// all when there is none), so they show up in the list and the calendar without waiting for the previous one to be finished. Every
     /// one but the last is marked as already followed; finishing the last one carries the series on (<see cref="SpawnNext"/>).
     /// </summary>
     private List<TaskItem> CreateFollowing(TaskItem first, DateTimeOffset now)
@@ -175,7 +178,7 @@ internal sealed class TaskService(
             return [];
         }
 
-        var starts = rule.FollowingStarts(start, now, SeriesSize - 1);
+        var starts = rule.FollowingStarts(start, now, rule.Until is null ? SeriesSize - 1 : int.MaxValue);
         var created = new List<TaskItem>(starts.Count);
         foreach (var (index, nextStart) in starts.Index())
         {
